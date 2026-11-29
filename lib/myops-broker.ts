@@ -65,8 +65,13 @@ export function createBroker(config: BrokerConfig, transport: typeof fetch = fet
     try {
       const url = config.origin + path;
       const headers = new Headers(signedHeaders(path, body, config));
+      const centralPreview = process.env.VERCEL_ENV === 'preview'
+        && config.origin === 'https://southerndotcom-website-git-fix-stagi-3dae88-mohd-syaiful-nizam1.vercel.app';
+      const automationSecret = centralPreview ? process.env.MYOPS_CENTRAL_PREVIEW_BYPASS_SECRET : undefined;
       const share = process.env.MYOPS_STAGING_SHARE_TOKEN;
-      if (process.env.VERCEL_ENV === 'preview' && config.origin === 'https://southerndotcom-website-git-fix-stagi-3dae88-mohd-syaiful-nizam1.vercel.app' && share) {
+      if (automationSecret) {
+        headers.set('x-vercel-protection-bypass', automationSecret);
+      } else if (centralPreview && share) {
         if (!/^[A-Za-z0-9_-]{16,256}$/.test(share)) throw new AccessError(503);
         const bootstrapUrl = new URL(url);
         bootstrapUrl.searchParams.set('_vercel_share', share);
@@ -77,6 +82,12 @@ export function createBroker(config: BrokerConfig, transport: typeof fetch = fet
         const cookie = bootstrap.headers.getSetCookie().find(value => value.startsWith('_vercel_jwt='))?.split(';')[0];
         if (![302, 303, 307, 308].includes(bootstrap.status) || !location
           || new URL(location, bootstrapUrl).href !== url || !cookie || !/^_vercel_jwt=[A-Za-z0-9._-]+$/.test(cookie)) {
+          console.warn('opshr_preview_bootstrap_rejected', {
+            status: bootstrap.status,
+            hasRedirect: Boolean(location),
+            hasCookie: Boolean(cookie),
+            deploymentProtection: bootstrap.headers.get('x-vercel-error') === 'DEPLOYMENT_PROTECTION',
+          });
           throw new AccessError(503);
         }
         headers.set('Cookie', cookie);
