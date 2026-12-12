@@ -3,16 +3,33 @@ import { cookies } from 'next/headers';
 import { getOpshrStagingPool } from './opshr-db';
 import { AccessError, brokerConfig, createBroker, readCookieClaims, SESSION_COOKIE } from './myops-broker';
 import type { EmployeeActor } from './employee-repository';
+function traceActor(stage: string) {
+  if (process.env.VERCEL_ENV === 'preview') console.warn('opshr_actor_denied', stage);
+}
 export async function centralActor(_request: Request, activity: boolean): Promise<EmployeeActor> {
   const config = brokerConfig();
   const claims = readCookieClaims((await cookies()).get(SESSION_COOKIE)?.value, config.secret);
-  if (!claims || (config.organizationBound && !claims.organizationId)) throw new AccessError(401, 'Buka OpsHR melalui MYOPS untuk log masuk.');
+  if (!claims || (config.organizationBound && !claims.organizationId)) {
+    traceActor('cookie_claims');
+    throw new AccessError(401, 'Buka OpsHR melalui MYOPS untuk log masuk.');
+  }
   const sessionId = claims.sessionId;
-  await createBroker(config).validate(sessionId, activity, claims.organizationId);
+  try {
+    await createBroker(config).validate(sessionId, activity, claims.organizationId);
+  } catch (error) {
+    traceActor('central_entitlement');
+    throw error;
+  }
   const result = await resolveActor(sessionId, config.appId);
-  if (result.rows.length !== 1) throw new AccessError(403, 'Role HR dan organisasi belum diberikan.');
+  if (result.rows.length !== 1) {
+    traceActor('local_actor_missing');
+    throw new AccessError(403, 'Role HR dan organisasi belum diberikan.');
+  }
   const row = result.rows[0];
-  if (!['hr_admin','hr_manager'].includes(row.role) || (config.organizationBound && row.organization_id !== claims.organizationId)) throw new AccessError(403);
+  if (!['hr_admin','hr_manager'].includes(row.role) || (config.organizationBound && row.organization_id !== claims.organizationId)) {
+    traceActor('local_role_or_organization');
+    throw new AccessError(403);
+  }
   return { identityUserId: row.identity_user_id, organizationId: row.organization_id, role: row.role, sessionActive: true, hrMembershipActive: true, appGrantActive: true, centralSessionId: sessionId, centralAppId: config.appId };
 }
 
