@@ -66,13 +66,16 @@ export function createBroker(config: BrokerConfig, transport: typeof fetch = fet
     try {
       const url = config.origin + path;
       const headers = new Headers(signedHeaders(path, body, config));
-      const centralPreview = process.env.VERCEL_ENV === 'preview'
+      const legacyCentralPreview = process.env.VERCEL_ENV === 'preview'
         && config.origin === 'https://southerndotcom-website-git-fix-stagi-3dae88-mohd-syaiful-nizam1.vercel.app';
-      const automationSecret = centralPreview ? process.env.MYOPS_CENTRAL_PREVIEW_BYPASS_SECRET : undefined;
+      const scopedCentralPreview = process.env.VERCEL_ENV === 'preview'
+        && config.origin === 'https://southerndotcom-website-git-uat-opsfi-fd6edd-mohd-syaiful-nizam1.vercel.app';
+      const automationSecret = legacyCentralPreview || scopedCentralPreview
+        ? process.env.MYOPS_CENTRAL_PREVIEW_BYPASS_SECRET : undefined;
       const share = process.env.MYOPS_STAGING_SHARE_TOKEN;
       if (automationSecret) {
         headers.set('x-vercel-protection-bypass', automationSecret);
-      } else if (centralPreview && share) {
+      } else if (legacyCentralPreview && share) {
         if (!/^[A-Za-z0-9_-]{16,256}$/.test(share)) throw new AccessError(503);
         const bootstrapUrl = new URL(url);
         bootstrapUrl.searchParams.set('_vercel_share', share);
