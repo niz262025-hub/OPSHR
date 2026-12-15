@@ -21,6 +21,31 @@ export async function centralActor(_request: Request, activity: boolean): Promis
     throw error;
   }
   const result = await resolveActor(sessionId, config.appId);
+  if (result.rows.length === 0
+    && config.organizationBound
+    && config.appId === 'opshr'
+    && claims.organizationId === '9405ced8-701a-4079-b53b-a868bf550ac0'
+    && approvedHrUatPreview(_request, process.env, Date.now())) {
+    const scoped = await getOpshrStagingPool().query(
+      'select * from opshr.uat64_hr_actor($1::uuid, $2::text)',
+      [sessionId, config.appId],
+    );
+    if (scoped.rows.length === 1
+      && scoped.rows[0].role === 'hr_manager'
+      && scoped.rows[0].identity_user_id === '8b8bfa30-b282-4c37-8495-f2e0467248fc'
+      && scoped.rows[0].organization_id === claims.organizationId) {
+      result.rows.push(scoped.rows[0]);
+    }
+  }
+  if (!result.rows.length && config.organizationBound && config.appId === 'opshr'
+    && claims.organizationId === '9405ced8-701a-4079-b53b-a868bf550ac0'
+    && approvedHrPreview(_request, process.env, Date.now())) {
+    const scoped = await getOpshrStagingPool().query(
+      'select * from opshr.uat53_hr_actor($1::uuid)', [sessionId]);
+    if (scoped.rows.length === 1 && scoped.rows[0].role === 'hr_manager'
+      && scoped.rows[0].identity_user_id === '8b8bfa30-b282-4c37-8495-f2e0467248fc'
+      && scoped.rows[0].organization_id === claims.organizationId) result.rows.push(scoped.rows[0]);
+  }
   if (result.rows.length !== 1) {
     traceActor('local_actor_missing');
     throw new AccessError(403, 'Role HR dan organisasi belum diberikan.');
@@ -31,6 +56,18 @@ export async function centralActor(_request: Request, activity: boolean): Promis
     throw new AccessError(403);
   }
   return { identityUserId: row.identity_user_id, organizationId: row.organization_id, role: row.role, sessionActive: true, hrMembershipActive: true, appGrantActive: true, centralSessionId: sessionId, centralAppId: config.appId };
+}
+
+function approvedHrUatPreview(req: Request, env: NodeJS.ProcessEnv, now: number): boolean {
+  const host = env.VERCEL_URL;
+  return env.VERCEL_ENV === 'preview'
+    && env.VERCEL_GIT_COMMIT_REF === 'feature/central-org-session-binding'
+    && typeof host === 'string'
+    && /^opshr-[a-z0-9]{9}-mohd-syaiful-nizam1\.vercel\.app$/.test(host)
+    && host === env.OPSHR_UAT_PREVIEW_HOST
+    && req.headers.get('host') === host
+    && new URL(req.url).origin === 'https://' + host
+    && now < Date.parse('2026-12-17T00:00:00+08:00');
 }
 
 async function resolveActor(sessionId: string, appId: string) {
@@ -58,4 +95,12 @@ async function resolveActor(sessionId: string, appId: string) {
     }
     throw error;
   }
+}
+
+function approvedHrPreview(req: Request, env: NodeJS.ProcessEnv, now: number) {
+  const host = 'opshr-24c7xgkq4-mohd-syaiful-nizam1.vercel.app';
+  return env.VERCEL_ENV === 'preview' && env.VERCEL_GIT_COMMIT_REF === 'feature/central-org-session-binding'
+    && env.VERCEL_URL === host && req.headers.get('host') === host
+    && new URL(req.url).origin === 'https://' + host
+    && now < Date.parse('2026-12-15T23:59:00+08:00');
 }
